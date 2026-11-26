@@ -1,0 +1,35 @@
+# Python
+__pycache__/
+*.pyc
+*.pyo
+
+# Training results
+logs/
+checkpoints/
+exp/
+results/
+
+# Model weights
+*.pt
+*.pth
+*.ckpt
+*.onnx
+
+# Dataset
+*.wav
+*.npy
+*.npz
+*.zip
+
+# Environment
+.env
+.venv/
+venv/
+
+# IDE
+.vscode/
+.idea/
+
+# OS
+.DS_Store
+Thumbs.db

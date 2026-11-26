@@ -1,0 +1,46 @@
+model:
+  n_input_ch : 1
+  activation : "relu" # str
+  conv_dropout : 0.5 # int
+  kernel_size : [ 3, 3, 3, 3, 3, 3, 3 ] # list
+  padding : [ 1, 1, 1, 1, 1, 1, 1 ] # list
+  stride :  [ 1, 1, 1, 1, 1, 1, 1 ] # list
+  nb_filters : [ 32, 64, 128, 256, 256, 256, 256 ] # list
+  pooling : [[2,2], [2,2], [2,1], [2,1], [2,1], [2,1], [1,1]] # list
+  normalization : "batch" # str
+  res_layers : [ 1, 1, 1, 1, 1, 1, 1 ] # list
+  input_size : [ 65, 15 ] # list
+  bn_eps : 0.00001 # float
+  bn_momentum : 0.1 # float
+  batch_size : 48
+
+train:
+  seed: 42
+  batch_size: 48
+  epochs: 100
+  learning_rate: 0.001
+  runs: 5
+
+paths:
+  data_root: "~/drone_data/original/None_Flight"
+  noise_root: "~/drone_data/original/Flight"
+  transmit_path: "~/drone_data/original/Call_B.wav"
+
+data:
+  data_type: "stft"
+  threshold: 0.01
+  cut_length: 1024
+  target_snr: -20
+  split_ratio: [0.7, 0.1, 0.2]
+  noise_split_ratio: [0.8, 0.2]
+  background_ratio: 1.0
+
+stft_kwargs:
+  n_fft: 128
+  hop_length: 64
+  win_length: 128
+
+evaluation:
+  window_size: 1024
+  slide_hop: 512
+  peak_tolerance: 25
