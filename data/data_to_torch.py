@@ -8,7 +8,7 @@ from tqdm import tqdm
 
 from data.wavform import wavform_to_stft
 from src.sound_mix import mix_noise_signal, crop_noise, crop_signal
-from src.distance import TransmitWave, get_peak_index
+from src.distance import TransmitWave, get_corr_index, get_ch3_index
 
 class dataset(Dataset):
 
@@ -17,17 +17,16 @@ class dataset(Dataset):
         seed,
         split,
         data_type,
-        threshold,
         cut_length,
         file_path,
         noise_data,
         transmit_path,
-        target_snr,
+        target_snr_list,
         background_ratio,
         **config,
     ):
         self.data = []
-        self.file_path = []
+        self.file_path = {}
         self.seed = seed
         self.split = split
         self.background_ratio = background_ratio
@@ -39,65 +38,67 @@ class dataset(Dataset):
         rng = np.random.default_rng(seed)
 
         files = sorted(file_path)
-    
-        for file in tqdm(files, desc=f"{self.split.capitalize()} Dataset Processing", unit="file"):
 
-            sample_rate, signal = wavfile.read(file)
+        for i, target_snr in enumerate(target_snr_list, start=1):
 
-            if self.split == "test":
-                noise_path, noise = noise_data.select(mode="test")
-            else:
-                noise_path, noise = noise_data.select()
+            self.file_path[target_snr] = []
 
-            # crop signal/noise
-            index = get_peak_index(signal[:, 2], threshold)
+            for file in tqdm(files, desc=f"[{self.split.upper():5}] [{i:02d}/{len(target_snr_list):02d}] SNR {target_snr:+3d} dB", unit="file"):
 
-            # get signal ,noise
-            signal = crop_signal(audio = signal, peak = index[0], length = 241664)
-            noise = crop_noise(audio = noise, length = 241664)
+                sample_rate, signal = wavfile.read(file)
 
-            t1_audio = signal[:,0]
-            t2_audio = signal[:,1]
-            # c_audio = signal[:,2] 
+                if self.split == "test":
+                    noise_path, noise = noise_data.select(mode="test")
+                else:
+                    noise_path, noise = noise_data.select()
 
-            # avg_dist = calculate_distance(sample_rate, threshold, t1_audio, t2_audio, c_audio)
+                # get start index (ch3)
+                index_ch3 = get_ch3_index(signal[:,2])
+                corr_index = index_ch3 - (int(index_ch3[0]) - 150000) # empirically determined
 
-            ch1_mix, ch2_mix = mix_noise_signal(target_snr, signal, noise)
+                # get signal ,noise
+                signal = crop_signal(audio = signal, peak = index_ch3[0], length = 241664) # empirically determined
+                noise = crop_noise(audio = noise, length = 241664) # empirically determined
 
-            ch1_index = get_peak_index(t1_audio, threshold)
-            ch2_index = get_peak_index(t2_audio, threshold)
+                t1_audio = signal[:,0]
+                t2_audio = signal[:,1]
 
-            # cut audio
-            num = int(rng.integers(0, 2**32)) # float32
-            cut_audio_ch1, _ = self.cut_audio(seed = num, audio = ch1_mix, index = ch1_index)
-            cut_audio_ch2, _ = self.cut_audio(seed = num, audio = ch2_mix, index = ch2_index)
-            cut_audio_ch1_clean, _ = self.cut_audio(seed = num, audio = t1_audio, index = ch1_index)
-            cut_audio_ch2_clean, _ = self.cut_audio(seed = num, audio = t2_audio, index = ch2_index)
+                ch1_mix, ch2_mix = mix_noise_signal(target_snr, signal, noise)
 
-            # cut background
-            num = int(rng.integers(0, 2**32))
-            cut_audio_ch1 += self.cut_background(seed = num, audio = ch1_mix, index = ch1_index)
-            cut_audio_ch2 += self.cut_background(seed = num, audio = ch2_mix, index = ch2_index)
-            cut_audio_ch1_clean += self.cut_background(seed = num, audio = t1_audio, index = ch1_index)
-            cut_audio_ch2_clean += self.cut_background(seed = num, audio = t2_audio, index = ch2_index)
+                ch1_index = get_corr_index(t1_audio, corr_index)
+                ch2_index = get_corr_index(t2_audio, corr_index)
 
-            # transform to waveform
-            transform_ch1 = self.transform(sample_rate, cut_audio_ch1)
-            transform_ch2 = self.transform(sample_rate, cut_audio_ch2)
-            transform_ch1_clean = self.transform(sample_rate, cut_audio_ch1_clean)
-            transform_ch2_clean = self.transform(sample_rate, cut_audio_ch2_clean)
+                # cut audio
+                num = int(rng.integers(0, 2**32)) # float32
+                cut_audio_ch1, _ = self.cut_audio(seed = num, audio = ch1_mix, index = ch1_index)
+                cut_audio_ch2, _ = self.cut_audio(seed = num, audio = ch2_mix, index = ch2_index)
+                cut_audio_ch1_clean, _ = self.cut_audio(seed = num, audio = t1_audio, index = ch1_index)
+                cut_audio_ch2_clean, _ = self.cut_audio(seed = num, audio = t2_audio, index = ch2_index)
 
-            # storage by index
-            for audio, target in zip(transform_ch1, transform_ch1_clean):
-                self.data.append({"audio": audio, "target": target})
+                # cut background
+                num = int(rng.integers(0, 2**32))
+                cut_audio_ch1 += self.cut_background(seed = num, audio = ch1_mix, index = ch1_index)
+                cut_audio_ch2 += self.cut_background(seed = num, audio = ch2_mix, index = ch2_index)
+                cut_audio_ch1_clean += self.cut_background(seed = num, audio = t1_audio, index = ch1_index)
+                cut_audio_ch2_clean += self.cut_background(seed = num, audio = t2_audio, index = ch2_index)
 
-            for audio, target in zip(transform_ch2, transform_ch2_clean):
-                self.data.append({"audio": audio, "target": target})
+                # transform to waveform
+                transform_ch1 = self.transform(sample_rate, cut_audio_ch1)
+                transform_ch2 = self.transform(sample_rate, cut_audio_ch2)
+                transform_ch1_clean = self.transform(sample_rate, cut_audio_ch1_clean)
+                transform_ch2_clean = self.transform(sample_rate, cut_audio_ch2_clean)
 
-            # save file path
-            self.file_path.append((file, noise_path))
+                # storage by index
+                for audio, target in zip(transform_ch1, transform_ch1_clean):
+                    self.data.append({"audio": audio, "target": target})
 
-        print(f"{self.split.capitalize()} Dataset: {len(self.data)} samples")
+                for audio, target in zip(transform_ch2, transform_ch2_clean):
+                    self.data.append({"audio": audio, "target": target})
+
+                # save file path
+                self.file_path[target_snr].append((file, noise_path))
+
+            print(f"{self.split.capitalize()} Dataset: {len(self.data)} samples")
 
     def transform(self, sample_rate, audio):
 
@@ -165,8 +166,8 @@ class dataset(Dataset):
 
         return crop_audio 
 
-    def get_paths(self):
-        return self.file_path
+    def get_paths(self, target_snr):
+        return self.file_path[target_snr]
 
     def __len__(self):
         return len(self.data)

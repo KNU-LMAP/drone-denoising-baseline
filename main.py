@@ -39,13 +39,16 @@ def main():
     stft_config = config["stft_kwargs"]
     path_config = config["paths"]
     eval_config = config["evaluation"]
+    cfar_config = config["cfar_kwargs"]
 
     seed = train_config["seed"]
     batch_size = train_config["batch_size"]
     num_epochs = train_config["epochs"]
     lr = train_config["learning_rate"]
 
+    target_snr_list = data_config["target_snr_list"]
     data_type = data_config["data_type"]
+
 
     # laod GPU
     device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
@@ -82,11 +85,10 @@ def main():
     dataset_config = {
         "seed": seed,
         "data_type": data_type,
-        "threshold": data_config["threshold"],
         "cut_length": data_config["cut_length"],
         "noise_data": noise_data,
         "transmit_path": Path(path_config["transmit_path"]).expanduser(),
-        "target_snr": data_config["target_snr"],
+        "target_snr_list": data_config["target_snr_list"],
         "background_ratio": data_config["background_ratio"]
     }
 
@@ -101,9 +103,7 @@ def main():
 
     # Train
     losses = [] # for saving results
-    detection_rates = []
-    false_detection_rates = []
-    peak_maes = []
+    all_results = []
 
     for run_idx in range(train_config["runs"]):
 
@@ -212,41 +212,83 @@ def main():
         emissions = tracker.stop()
         print(f"[CodeCarbon] Estimated emissions: {emissions} kg CO2eq")
 
-        # output of the 5th experiment
-        print("\n" + "=" * 60)
-        print("TOTAL RESULTS (5 experiments)")
-        print(f"Loss : {np.mean(losses):.4f} ± {np.std(losses):.4f}")
-
         # final testing
-        detection_rate, false_detection_rate, peak_mae = final_results(
-            model=model,
-            device=device,
-            path_list=test_set.get_paths(),
-            data_config=data_config,
-            stft_config=stft_config,
-            eval_config=eval_config,
-        )
+        snr_results = {}
+
+        for target_snr in target_snr_list:
+
+            snr_results[target_snr] = final_results(
+                model=model,
+                device=device,
+                path_list=test_set.get_paths(target_snr),
+                target_snr=target_snr,
+                data_config=data_config,
+                stft_config=stft_config,
+                eval_config=eval_config,
+                **cfar_config
+            )
+
+        all_results.append(snr_results)
 
         print("\n" + "=" * 60)
         print("DENOISING RESULTS (from TEST SET)")
         print("=" * 60)
-        print(f"Detection Rate       : {detection_rate:.4%}")
-        print(f"False Detection Rate : {false_detection_rate:.4%}")
-        print(f"Peak MAE             : {peak_mae:.4f} samples")
-        print("=" * 60)
 
-        detection_rates.append(detection_rate)
-        false_detection_rates.append(false_detection_rate)
-        peak_maes.append(peak_mae)
+        for target_snr, result in snr_results.items():
+
+            print(f"\n[SNR {target_snr:+3d} dB]")
+
+            for mode, metrics in result.items():
+
+                print(f"\n{mode.upper()}")
+                print(f"Detection Rate        : {metrics['detection_rate']:.4%}")
+                print(f"False Detection Rate  : {metrics['false_detection_rate']:.4%}")
+                print(f"Missed Detection Rate : {metrics['missed_detection_rate']:.4%}")
+                print(f"F1-score              : {metrics['f1_score']:.4%}")
+                print(f"Peak MAE              : {metrics['peak_mae']:.4f} samples")
+                print(f"Distance MAE          : {metrics['distance_mae']:.6f} m")
+
+        print("=" * 60)
 
     # Total results
     print("\n" + "=" * 60)
-    print(f"TOTAL RESULTS ({len(losses)} experiments)")
+    print(f"TOTAL RESULTS ({len(all_results)} experiments)")
     print("=" * 60)
-    print(f"Test Loss            : {np.mean(losses):.6f} ± {np.std(losses):.6f}")
-    print(f"Detection Rate       : {np.mean(detection_rates):.4%} ± {np.std(detection_rates):.4%}")
-    print(f"False Detection Rate : {np.mean(false_detection_rates):.4%} ± {np.std(false_detection_rates):.4%}")
-    print(f"Peak MAE             : {np.mean(peak_maes):.4f} ± {np.std(peak_maes):.4f} samples")
+
+    print(f"Test Loss : {np.mean(losses):.6f} ± {np.std(losses):.6f}")
+
+    for target_snr in target_snr_list:
+
+        print(f"\n[SNR {target_snr:+3d} dB]")
+        print("-" * 60)
+
+        for mode in ["non_denoising", "denoising"]:
+
+            detection_rates = [r[target_snr][mode]["detection_rate"] for r in all_results]
+            false_detection_rates = [r[target_snr][mode]["false_detection_rate"] for r in all_results]
+            missed_detection_rates = [r[target_snr][mode]["missed_detection_rate"] for r in all_results]
+            f1_scores = [r[target_snr][mode]["f1_score"] for r in all_results]
+            peak_maes = [r[target_snr][mode]["peak_mae"] for r in all_results]
+            distance_maes = [r[target_snr][mode]["distance_mae"] for r in all_results]
+
+            print(f"\n{mode.upper()}")
+            print(f"\n{mode.upper()}")
+            print(f"Detection Rate        : {np.nanmean(detection_rates):.4%} ± {np.nanstd(detection_rates):.4%}")
+            print(f"False Detection Rate  : {np.nanmean(false_detection_rates):.4%} ± {np.nanstd(false_detection_rates):.4%}")
+            print(f"Missed Detection Rate : {np.nanmean(missed_detection_rates):.4%} ± {np.nanstd(missed_detection_rates):.4%}")
+            print(f"F1-score              : {np.nanmean(f1_scores):.4%} ± {np.nanstd(f1_scores):.4%}")
+            print(f"Peak MAE              : {np.nanmean(peak_maes):.4f} ± {np.nanstd(peak_maes):.4f} samples")
+            print(f"Distance MAE          : {np.nanmean(distance_maes):.6f} ± {np.nanstd(distance_maes):.6f} m")
+
+        # Difference (Denoising - Non Denoising)
+        print("\nDIFFERENCE")
+
+        for key in snr_results[target_snr]["denoising"]:
+
+            diff = [r[target_snr]["denoising"][key] - r[target_snr]["non_denoising"][key] for r in all_results]
+            
+            print(f"{key:<24}: {np.nanmean(diff):+.6f} ± {np.nanstd(diff):.6f}")
+
     print("=" * 60)
 
 if __name__ == "__main__":

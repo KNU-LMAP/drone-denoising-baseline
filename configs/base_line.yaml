@@ -22,18 +22,22 @@ train:
   runs: 5
 
 paths:
-  data_root: "~/drone_data/original/None_Flight"
-  noise_root: "~/drone_data/original/Flight"
-  transmit_path: "~/drone_data/original/Call_B.wav"
+  data_root: "~/drone_data/original/None_Flight"    # Clena data
+  noise_root: "~/drone_data/original/Flight"        # Noise data
+  transmit_path: "~/drone_data/original/Call_B.wav" # Transmit data
 
 data:
   data_type: "stft"
-  threshold: 0.01
   cut_length: 1024
-  target_snr: -20
+  target_snr_list: [10, 0, -5, -10, -15, -20, -25]
   split_ratio: [0.7, 0.1, 0.2]
   noise_split_ratio: [0.8, 0.2]
   background_ratio: 1.0
+  
+cfar_kwargs:
+  window: 256
+  guard_cell: 1
+  gamma: 12.25
 
 stft_kwargs:
   n_fft: 128
@@ -42,5 +46,5 @@ stft_kwargs:
 
 evaluation:
   window_size: 1024
-  slide_hop: 512
+  slide_hop: 512 # 50%
   peak_tolerance: 25
